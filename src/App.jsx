@@ -886,6 +886,72 @@ function NeoLoginIcon({ type, className = "" }) {
   return null;
 }
 
+function getPaymentHistoryRows(payments, flats, search, month, amount) {
+  const tokens = normalizeText(search).split(/\s+/).filter(Boolean);
+  return payments.map((payment) => {
+    const flat = flats.find((f) => f.id && String(f.id) === String(payment.flatId))
+      || flats.find((f) => isPaymentForFlat(payment, f));
+    const flatNo = flat?.flatNo || payment.flatNo || payment.flatNumber || payment.unitNo || payment.unitNumber || "";
+    const ownerName = flat?.ownerName || payment.ownerName || payment.residentName || "";
+    const searchable = [flatNo, ownerName, flat?.phone, payment.phone, payment.mobile,
+      payment.residentPhone, payment.ownerPhone, payment.ownerName, payment.residentName]
+      .map(normalizeText).join(" ");
+    return { payment, flatNo, ownerName, searchable };
+  }).filter(({ payment, searchable }) =>
+    tokens.every((token) => searchable.includes(token))
+    && (!month || getPaymentMonth(payment) === month)
+    && (amount === "" || (Number.isFinite(Number(amount)) && getPaymentAmount(payment) === Number(amount)))
+  );
+}
+
+function PaymentHistory({ payments, flats, onDelete, loadError }) {
+  const [search, setSearch] = useState("");
+  const [month, setMonth] = useState("");
+  const [amount, setAmount] = useState("");
+  const rows = useMemo(() => getPaymentHistoryRows(payments, flats, search, month, amount),
+    [payments, flats, search, month, amount]);
+  const months = useMemo(() => [...new Set(payments.map(getPaymentMonth).filter(Boolean))].sort().reverse(), [payments]);
+  const filtered = Boolean(search.trim() || month || amount !== "");
+  const clearFilters = () => { setSearch(""); setMonth(""); setAmount(""); };
+
+  return (
+    <section aria-label="Payment history">
+      <div className="sectionTitleRow"><div><h2>Payment History</h2><p>Find recorded payments by resident name or flat number.</p></div></div>
+      <div className="formGrid" role="search" aria-label="Filter payment history">
+        <input type="search" aria-label="Search resident name, flat or mobile number" placeholder="Search name, flat or mobile" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <select aria-label="Filter by maintenance month" value={month} onChange={(e) => setMonth(e.target.value)}>
+          <option value="">All maintenance months</option>
+          {months.map((value) => <option key={value} value={value}>{formatMonth(value)}</option>)}
+        </select>
+        <input type="number" min="0" step="0.01" inputMode="decimal" aria-label="Filter by exact payment amount" placeholder="Exact amount (₹)" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        <button type="button" onClick={clearFilters} disabled={!filtered}>Clear Filters</button>
+      </div>
+      <p role="status">{loadError || `Showing ${rows.length} of ${payments.length} payments`}</p>
+      {!loadError && (
+        <div className="tableWrap">
+          <table>
+            <thead><tr><th>Date</th><th>Month</th><th>Flat / Resident</th><th>Amount</th><th>Mode</th><th>Note</th><th>Action</th></tr></thead>
+            <tbody>
+              {rows.map(({ payment, flatNo, ownerName }) => (
+                <tr key={payment.id}>
+                  <td>{payment.date || payment.paymentDate || "-"}</td>
+                  <td>{formatMonth(getPaymentMonth(payment))}</td>
+                  <td>{flatNo || "-"}{ownerName && <div>{ownerName}</div>}</td>
+                  <td>{rupee(getPaymentAmount(payment))}</td>
+                  <td>{payment.mode || payment.paymentMode || "-"}</td>
+                  <td>{payment.note || payment.remarks || "-"}</td>
+                  <td><button type="button" className="dangerBtn" onClick={() => onDelete(payment)}>Delete</button></td>
+                </tr>
+              ))}
+              {rows.length === 0 && <tr><td colSpan={7}>{filtered ? "No payments match these filters." : "No payments recorded yet."}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default function App() {
   const [data, setData] = useState(initialData);
   const [, setLoading] = useState(true);
@@ -3110,27 +3176,16 @@ async function saveFlat() {
               </section>
             )}
 
-            <div className="tableWrap">
-              <table>
-                <thead><tr><th>Date</th><th>Month</th><th>Flat</th><th>Amount</th><th>Mode</th><th>Note</th><th>Action</th></tr></thead>
-                <tbody>
-                  {societyData.payments.map((payment) => {
-                    const flat = societyData.flats.find((f) => isPaymentForFlat(payment, f));
-                    return (
-                      <tr key={payment.id}>
-                        <td>{payment.date || payment.paymentDate || "-"}</td>
-                        <td>{formatMonth(getPaymentMonth(payment))}</td>
-                        <td>{flat?.flatNo || payment.flatNo || payment.flatNumber || "-"}</td>
-                        <td>{rupee(getPaymentAmount(payment))}</td>
-                        <td>{payment.mode || payment.paymentMode || "-"}</td>
-                        <td>{payment.note || payment.remarks || "-"}</td>
-                        <td><button className="dangerBtn" onClick={() => deletePayment(payment)}>Delete</button></td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <PaymentHistory
+              key={selectedSocietyId}
+              payments={societyData.payments}
+              flats={societyData.flats}
+              onDelete={deletePayment}
+              loadError={reportAccess?.societyId !== selectedSocietyId
+                ? "Loading payment history…"
+                : reportAccess.errors?.flats || reportAccess.errors?.payments
+                || (!reportAccess.loaded?.flats || !reportAccess.loaded?.payments ? "Loading payment history…" : "")}
+            />
           </>
         )}
 
